@@ -15,8 +15,10 @@ GitHub Actions) y avisarte al celular cuando baja un precio o vuelve el stock.
 
 ## Qué muestra esta demo
 
-- Scraping configurable por **selectores CSS** (sirve para casi cualquier sitio
-  cambiando solo el config, sin tocar el código).
+- Scraping configurable por **selectores CSS**: para otro sitio se cambia el
+  config, sin tocar el código, siempre que el precio y el stock vengan en el
+  HTML de la página (no ejecuta JavaScript) y los términos del sitio permitan
+  leerlo.
 - Histórico en CSV + estado en JSON para comparar entre corridas.
 - Detección de cambios: baja/sube de precio, se agota, vuelve el stock.
 - Alertas por **email (SMTP)** y **webhook/ntfy**, configuradas por variables
@@ -46,7 +48,7 @@ config.yaml ──▶ scraper (requests + BeautifulSoup) ──▶ observaciones
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env     # completa SOLO si quieres alertas
+cp .env.example .env     # plantilla de variables para las alertas; el programa no la carga solo (ver «Alertas»)
 ```
 
 ## Uso
@@ -77,13 +79,18 @@ products:
     stock_selector: "p.availability"
 ```
 
-Para otro sitio, basta cambiar `url`, `price_selector` y `stock_selector`
-(y, si hace falta, los regex de stock). Ver `config.example.yaml`.
+Para otro sitio se cambian `url`, `price_selector` y `stock_selector` (y, si
+hace falta, los regex de stock); ver `config.example.yaml`. Funciona con
+páginas que traen el precio en el HTML: el programa no ejecuta JavaScript ni
+inicia sesión. Antes de apuntarlo a un sitio, revisa sus términos de uso y su
+`robots.txt`.
 
 ### Alertas (variables de entorno)
 
-Se configuran en `.env` (ver `.env.example`). Si faltan, esa alerta se omite
-y la corrida igual guarda el histórico:
+Se configuran con variables de entorno; `.env.example` trae la lista. El
+programa no carga el archivo `.env` por sí solo: hay que exportar las
+variables en la terminal (o en la línea de cron) antes de ejecutarlo. Si
+faltan, esa alerta se omite y la corrida igual guarda el histórico:
 
 - **Email:** `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`,
   `ALERT_EMAIL_FROM`, `ALERT_EMAIL_TO`.
@@ -98,9 +105,10 @@ y la corrida igual guarda el histórico:
 0 9 * * * cd /ruta/a/price-watcher && .venv/bin/python -m price_watcher.cli -c config.example.yaml >> data/cron.log 2>&1
 ```
 
-## Salida de ejemplo (corrida real contra books.toscrape.com)
+## Salida de ejemplo
 
-Primera corrida (todo nuevo):
+Las dos primeras corridas son reales contra books.toscrape.com, sin nada
+modificado. Primera corrida (todo nuevo):
 
 ```
 === price-watcher 1.0.0 — resumen de la corrida ===
@@ -114,7 +122,29 @@ Primera corrida (todo nuevo):
   ...
 ```
 
-Corrida posterior con un cambio detectado y la alerta enviada a un webhook:
+La salida de una corrida sin cambios está completa en
+[`examples/sample_run_sin_cambios.txt`](examples/sample_run_sin_cambios.txt).
+
+### Ejemplo de alerta: el estado anterior es simulado
+
+**La baja de precio y la vuelta de stock de este ejemplo no ocurrieron en el
+sitio.** books.toscrape.com no cambia sus precios ni su stock, así que para
+mostrar una alerta se simuló la corrida anterior. Antes de la tercera corrida
+se editó `data/state.json` desde fuera del programa, con un script de pocas
+líneas. Ese archivo es donde cada corrida deja lo que vio, y contra él compara
+la siguiente; se le pusieron dos valores inventados:
+
+- precio de "A Light in the Attic": GBP 55.00 (el sitio mostraba GBP 51.77);
+- "Soumission": agotado (el sitio mostraba stock).
+
+En esa tercera corrida los precios y el stock sí se leyeron del sitio; los dos
+cambios salen de compararlos con esos valores inventados. El programa no tiene
+una opción de simulación: para reproducirlo, corre una vez, cambia esos dos
+valores en `data/state.json` (`"price": 55.0` y `"in_stock": false`) y vuelve a
+correr.
+
+Salida de esa tercera corrida (desde la sección de cambios), con la alerta
+enviada a un receptor webhook local de prueba en `127.0.0.1`:
 
 ```
 --- Cambios respecto a la corrida anterior ---
@@ -126,18 +156,23 @@ Corrida posterior con un cambio detectado y la alerta enviada a un webhook:
   send_webhook: enviado
 ```
 
-Cuerpo JSON que recibió el webhook en esa corrida:
+Cuerpo JSON que recibió ese receptor:
 
 ```json
 {
   "title": "price-watcher: 2 cambio(s) detectado(s)",
-  "message": "Se detectaron los siguientes cambios:\n\n- [price_drop] A Light in the Attic: El precio bajó de GBP 55.00 a GBP 51.77 (-3.23).\n  https://books.toscrape.com/catalogue/a-light-in-the-attic_1000/index.html\n- [back_in_stock] Soumission: Volvió a haber stock."
+  "message": "Se detectaron los siguientes cambios:\n\n- [price_drop] A Light in the Attic: El precio bajó de GBP 55.00 a GBP 51.77 (-3.23).\n  https://books.toscrape.com/catalogue/a-light-in-the-attic_1000/index.html\n- [back_in_stock] Soumission: Volvió a haber stock.\n  https://books.toscrape.com/catalogue/soumission_998/index.html"
 }
 ```
 
-El histórico y el estado reales de estas corridas están en
-[`examples/`](examples/) (`sample_history.csv`, `sample_state.json`) junto con
-los transcripts completos (`sample_run_*.txt`).
+En [`examples/`](examples/) están el histórico de las tres corridas
+(`sample_history.csv`) y el estado que dejó la última (`sample_state.json`);
+los dos guardan lo que se leyó del sitio, no los valores simulados. Los
+transcripts `sample_run_primera.txt` y `sample_run_sin_cambios.txt` se
+generaron justo después, repitiendo desde cero una primera corrida y una
+corrida sin cambios: su salida es igual a la de las dos primeras, pero esas
+dos repeticiones no están en el histórico. El transcript de la tercera corrida
+no se guardó.
 
 ## Tests
 
@@ -151,7 +186,8 @@ pytest -q          # 13 tests (parseo de precio, stock y detección de cambios)
 - Solo **datos públicos**; sin logins ni captchas.
 - **User-Agent honesto** que te identifica y enlaza al repositorio.
 - Pausa configurable entre peticiones para no sobrecargar el sitio.
-- Respeta los términos de uso y el `robots.txt` del sitio objetivo.
+- Los términos de uso y el `robots.txt` del sitio los revisas tú antes de
+  usarlo: el programa no los comprueba por sí solo.
 
 ## Licencia
 
